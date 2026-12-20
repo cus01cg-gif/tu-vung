@@ -25,6 +25,9 @@ input,textarea,select{width:100%;background:var(--bg);border:1px solid var(--lin
 h1{margin:0;font-size:24px}
 .sub{color:var(--mute);margin:2px 0 14px}
 #tabs{display:flex;gap:6px;overflow-x:auto;padding-bottom:8px}
+#folders{display:flex;gap:6px;overflow-x:auto;padding-bottom:8px}
+#folders button{white-space:nowrap}
+#folders button[aria-pressed=true]{background:var(--soft);border-color:var(--ac);font-weight:700}
 #tabs button{white-space:nowrap;border-radius:20px}
 #tabs button[aria-selected=true]{background:var(--ac);border-color:var(--ac);color:var(--card);font-weight:600}
 .bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0 14px}
@@ -35,8 +38,10 @@ h1{margin:0;font-size:24px}
 </style>
 <h1>Sổ từ vựng tiếng Anh</h1>
 <p class="sub">Chỉ cần nhập từ mới, các ô để trống sẽ được tự điền giúp. Bấm 🔊 để nghe, rồi đọc theo.</p>
+<div id="folders"></div>
 <div id="tabs" role="tablist"></div>
 <div class="bar">
+<button id="addFolder">📁 ＋ Thêm folder</button><button id="renFolder">Đổi tên folder</button><button id="delFolder" class="d">Xóa folder</button>
 <button id="addTab">＋ Thêm ngày</button><button id="renTab">Đổi tên tab</button><button id="delTab" class="d">Xóa tab</button>
 </div>
 <div class="bar">
@@ -90,7 +95,7 @@ dialog label>*{color:var(--ink);font-size:15px}
 <script>
 const $=id=>document.getElementById(id);
 const W=(w,t,ipa,vi,fam,ex)=>({id:w.replace(/\W+/g,'-'),w,t,ipa,vi,fam,ex});
-const SEED={id:'day1',name:'Ngày 1 · Rural & Urban',order:1,words:[
+const SEED={id:'day1',name:'Ngày 1',folder:'Bài 21 · Rural & Urban Living',order:1,words:[
 W('rush hour','phr','/ˈrʌʃ ˌaʊər/','giờ cao điểm','','I usually try to avoid commuting during rush hour because the roads are often extremely crowded.'),
 W('tranquil','adj','/ˈtræŋ.kwɪl/','yên bình, thanh tĩnh','tranquility (n): sự yên bình, thanh tĩnh','I really enjoy living in a tranquil village where everything feels peaceful and slow-paced.'),
 W('industry','n','/ˈɪn.də.stri/','công nghiệp, ngành công nghiệp','industrial (adj): thuộc về công nghiệp\nindustrialise (v): công nghiệp hóa','In many urban areas, industry plays an important role in creating jobs for local people.'),
@@ -106,6 +111,7 @@ const say=m=>$('status').textContent=m;
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
 const tab=()=>tabs.find(t=>t.id===cur)||tabs[0];
 try{const s=JSON.parse(localStorage.getItem(LS));if(s&&s.length)tabs=s}catch(e){}
+const fix=()=>tabs.forEach(t=>{if(!t.folder)t.folder=t.id==='day1'?'Bài 21 · Rural & Urban Living':'Chung'});fix();
 try{cur=localStorage.getItem(LS+'-cur')||tabs[0].id}catch(e){}
 function cache(){try{localStorage.setItem(LS,JSON.stringify(tabs));localStorage.setItem(LS+'-cur',cur)}catch(e){}}
 
@@ -116,7 +122,8 @@ function write(fn){
   say('Đang lưu…');
   queue=queue.then(fn).then(()=>say('Đã lưu.')).catch(()=>say('Chưa lưu được lên tài khoản. Hãy bấm "Sao chép tab này" để giữ bản dự phòng.'));
 }
-const doc=t=>({name:t.name,order:t.order,words:t.words});
+const doc=t=>({name:t.name,folder:t.folder,order:t.order,words:t.words});
+function saveMany(list,del=[]){const all=fresh;fresh=false;write(async()=>{for(const x of all?tabs:list)await col.doc(x.id).set(doc(x));for(const d of del)await col.doc(d.id).delete()})}
 function save(t){
   const all=fresh;fresh=false;
   write(async()=>{for(const x of all?tabs:[t])await col.doc(x.id).set(doc(x))});
@@ -137,7 +144,9 @@ function sb(text,label){const b=el('button','s','🔊');b.type='button';b.setAtt
 function render(){
   tabs.sort((a,b)=>a.order-b.order);
   if(!tabs.some(t=>t.id===cur))cur=tabs[0].id;
-  $('tabs').replaceChildren(...tabs.map(t=>{const b=el('button','',t.name+' ('+t.words.length+')');b.setAttribute('role','tab');b.setAttribute('aria-selected',t.id===cur);b.onclick=()=>{cur=t.id;cache();render()};return b}));
+  const fo=[...new Set(tabs.map(t=>t.folder))],cf=tab().folder;
+  $('folders').replaceChildren(...fo.map(f=>{const b=el('button','','📁 '+f+' ('+tabs.filter(t=>t.folder===f).length+')');b.setAttribute('aria-pressed',f===cf);b.onclick=()=>{cur=tabs.find(t=>t.folder===f).id;cache();render()};return b}));
+  $('tabs').replaceChildren(...tabs.filter(t=>t.folder===cf).map(t=>{const b=el('button','',t.name+' ('+t.words.length+')');b.setAttribute('role','tab');b.setAttribute('aria-selected',t.id===cur);b.onclick=()=>{cur=t.id;cache();render()};return b}));
   const t=tab();
   $('rows').replaceChildren(...t.words.map((x,i)=>{
     const tr=el('tr'),no=el('td','no',i+1),a=el('td'),f=el('td','fam'),ex=el('td');
@@ -260,20 +269,43 @@ $('bulk').onclick=()=>{
 const nameField='<label>Tên tab<input id="tn" required maxlength="60"></label>';
 $('addTab').onclick=()=>{
   ask('Thêm ngày mới',nameField,()=>{
-    const t={id:uid(),name:$('tn').value.trim()||'Ngày mới',order:Math.max(...tabs.map(t=>t.order))+1,words:[]};
+    const t={id:uid(),name:$('tn').value.trim()||'Ngày mới',folder:tab().folder,order:Math.max(...tabs.map(t=>t.order))+1,words:[]};
     tabs.push(t);cur=t.id;save(t);
   });
-  if($('tn'))$('tn').value='Ngày '+(tabs.length+1);
+  if($('tn'))$('tn').value='Ngày '+(tabs.filter(x=>x.folder===tab().folder).length+1);
 };
 $('renTab').onclick=()=>{const t=tab();ask('Đổi tên tab',nameField,()=>{t.name=$('tn').value.trim()||t.name;save(t)});if($('tn'))$('tn').value=t.name};
 $('delTab').onclick=()=>{
   if(tabs.length<2){say('Cần giữ lại ít nhất một tab.');return}
   const t=tab();
   ask('Xóa tab "'+t.name+'" và '+t.words.length+' từ trong đó?','',()=>{
-    tabs=tabs.filter(x=>x!==t);cur=tabs[0].id;
+    tabs=tabs.filter(x=>x!==t);cur=(tabs.find(x=>x.folder===t.folder)||tabs[0]).id;
     const all=fresh;fresh=false;
     write(async()=>{if(all){for(const x of tabs)await col.doc(x.id).set(doc(x))}else await col.doc(t.id).delete()});
   },'Xóa tab');
+};
+
+const folderField='<label>Tên folder<input id="tn" required maxlength="60"></label>';
+$('addFolder').onclick=()=>{
+  ask('Thêm folder mới',folderField,()=>{
+    const f=$('tn').value.trim();if(!f)return;
+    if(tabs.some(t=>t.folder===f)){cur=tabs.find(t=>t.folder===f).id;cache();render();say('Folder này đã có.');return}
+    const t={id:uid(),name:'Ngày 1',folder:f,order:Math.max(...tabs.map(t=>t.order))+1,words:[]};
+    tabs.push(t);cur=t.id;save(t);
+  });
+  if($('tn'))$('tn').value='Folder '+(new Set(tabs.map(t=>t.folder)).size+1);
+};
+$('renFolder').onclick=()=>{const old=tab().folder;ask('Đổi tên folder',folderField,()=>{
+  const f=$('tn').value.trim();if(!f||f===old)return;
+  const list=tabs.filter(t=>t.folder===old);list.forEach(t=>t.folder=f);saveMany(list);
+});if($('tn'))$('tn').value=old};
+$('delFolder').onclick=()=>{
+  const f=tab().folder,list=tabs.filter(t=>t.folder===f);
+  if(list.length===tabs.length){say('Cần giữ lại ít nhất một folder.');return}
+  const n=list.reduce((a,t)=>a+t.words.length,0);
+  ask('Xóa folder "'+f+'" cùng '+list.length+' tab và '+n+' từ trong đó?','',()=>{
+    tabs=tabs.filter(t=>t.folder!==f);cur=tabs[0].id;saveMany([],list);
+  },'Xóa folder');
 };
 
 $('copy').onclick=()=>{
@@ -298,7 +330,7 @@ function local(){if(!ready){ready=true;say('Dữ liệu được lưu trên trì
       if(!s.docs.length&&s.metadata?.fromCache)return;
       clearTimeout(timer);col=c;ready=true;
       fresh=!s.docs.length;
-      if(!fresh){tabs=s.docs.map(d=>{const v=d.data();return{id:d.id,name:v.name,order:v.order,words:[...(v.words||[])]}});cache()}
+      if(!fresh){tabs=s.docs.map(d=>{const v=d.data();return{id:d.id,name:v.name,folder:v.folder,order:v.order,words:[...(v.words||[])]}});fix();cache()}
       say('Đã đồng bộ với tài khoản của bạn.');render();
     },()=>{clearTimeout(timer);local()});
   }catch(e){clearTimeout(timer);local()}
